@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能文档上传</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://unpkg.com/pdfjs-dist@4.4.168/build/pdf.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: { extend: { colors: { primary: '#165DFF' } } }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+      .upload-box { @apply border-2 border-dashed rounded-xl p-10 transition-all bg-white; }
+    }
+  </style>
+</head>
+
+<body class="bg-gray-50 min-h-screen">
+    <div class="max-w-4xl mx-auto py-16 px-4">
+        <div class="text-center mb-10">
+            <h1 class="text-3xl font-bold text-gray-800">智能文档上传</h1>
+            <p class="text-gray-500 mt-2">支持 PDF / TXT / CSV / MD / JSON</p>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow-lg p-8">
+            <div id="uploadBox" class="upload-box border-gray-300 text-center cursor-pointer">
+                <input type="file" id="fileInput" class="hidden" accept=".pdf,.txt,.csv,.md,.json">
+                <div id="stateDefault">
+                    <div class="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <i class="fa-solid fa-cloud-arrow-up text-primary text-2xl"></i>
+                    </div>
+                    <h3 class="text-lg font-semibold">点击或拖拽文件至此处</h3>
+                </div>
+                <div id="stateLoading" class="hidden">
+                    <div class="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <i class="fa-solid fa-spinner fa-spin text-primary text-2xl"></i>
+                    </div>
+                    <h3 class="text-lg font-semibold">文件解析中...</h3>
+                </div>
+            </div>
+
+            <div id="contentArea" class="mt-6 hidden">
+                <div class="p-4 bg-gray-50 rounded-lg border max-h-96 overflow-y-auto">
+                    <h4 class="font-medium mb-2">📄 解析后的文本</h4>
+                    <pre id="fileText" class="text-sm whitespace-pre-wrap"></pre>
+                    <button id="uploadBtn" class="mt-4 bg-primary text-white px-4 py-2 rounded">上传到知识库</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const uploadBox = document.getElementById('uploadBox');
+        const fileInput = document.getElementById('fileInput');
+        const stateDefault = document.getElementById('stateDefault');
+        const stateLoading = document.getElementById('stateLoading');
+        const contentArea = document.getElementById('contentArea');
+        const fileText = document.getElementById('fileText');
+        const uploadBtn = document.getElementById('uploadBtn');
+
+        let currentContent = '';
+        let currentFilename = '';
+
+        uploadBox.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+
+        uploadBox.addEventListener('dragover', e => e.preventDefault());
+        uploadBox.addEventListener('drop', e => {
+            e.preventDefault();
+            handleFile(e.dataTransfer.files[0]);
+        });
+
+        async function handleFile(file) {
+            currentFilename = file.name;
+            stateDefault.classList.add('hidden');
+            stateLoading.classList.remove('hidden');
+
+            if (file.name.endsWith('.pdf')) {
+                currentContent = await extractPdfText(file);
+            } else {
+                currentContent = await readText(file);
+            }
+
+            fileText.innerText = currentContent;
+            contentArea.classList.remove('hidden');
+            stateLoading.classList.add('hidden');
+        }
+
+        function readText(file) {
+            return new Promise(resolve => {
+                const reader = new FileReader();
+                reader.onload = e => resolve(e.target.result);
+                reader.readAsText(file);
+            });
+        }
+
+        async function extractPdfText(file) {
+            const buf = await file.arrayBuffer();
+            const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+            let text = '';
+            for (let i = 1; i <= pdf.numPages; i++) {
+                const page = await pdf.getPage(i);
+                const content = await page.getTextContent();
+                content.items.forEach(item => text += item.str + ' ');
+                text += '\n';
+            }
+            return text;
+        }
+
+        // ==============================================
+        // ✅ 前端上传调用后端接口（核心！）
+        // ==============================================
+        uploadBtn.addEventListener('click', async () => {
+            uploadBtn.innerText = "上传中...";
+            uploadBtn.disabled = true;
+
+            const res = await fetch("http://localhost:3000/api/upload", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    filename: currentFilename,
+                    content: currentContent
+                })
+            });
+
+            // ✅ 直接获取后端返回的字符串（不是JSON）
+            const msg = await res.text();
+            alert(msg); // 直接弹后端返回的内容
+
+            uploadBtn.innerText = "上传到知识库";
+            uploadBtn.disabled = false;
+        });
+
+    </script>
+</body>
+
+</html>

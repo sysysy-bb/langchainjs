@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能知识库问答</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#4F46E5', // 高级紫蓝色
+                        secondary: '#EFF6FF',
+                        ai: '#F3F4F6',
+                    },
+                    boxShadow: {
+                        'msg': '0 2px 4px rgba(0,0,0,0.05)',
+                    }
+                },
+            }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+      .msg-shadow { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); }
+      .scrollbar-hide::-webkit-scrollbar { display: none; }
+      .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+    }
+  </style>
+</head>
+
+<body class="bg-gray-50 font-sans text-gray-800 antialiased">
+    <div class="max-w-2xl mx-auto h-screen flex flex-col">
+        <!-- 顶部导航栏 -->
+        <div class="bg-white msg-shadow p-4 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div
+                    class="w-10 h-10 rounded-full bg-gradient-to-r from-primary to-indigo-400 flex items-center justify-center text-white">
+                    <i class="fa-solid fa-brain"></i>
+                </div>
+                <h1 class="text-xl font-semibold">智能知识库助手</h1>
+            </div>
+            <button id="newChatBtn" class="text-primary hover:text-primary/80 transition">
+                <i class="fa-solid fa-plus mr-1"></i> 新对话
+            </button>
+        </div>
+
+        <!-- 聊天记录区域 -->
+        <div id="chatContainer" class="flex-1 p-4 overflow-y-auto space-y-6 scrollbar-hide">
+            <!-- 欢迎消息 -->
+            <div class="flex justify-center pt-4">
+                <div class="px-4 py-2 bg-gray-100 rounded-full text-sm text-gray-500">
+                    开始与知识库对话吧 🚀
+                </div>
+            </div>
+        </div>
+
+        <!-- 输入框区域 -->
+        <div class="p-4 bg-white border-t border-gray-100">
+            <div class="relative">
+                <input id="msgInput" type="text" placeholder="输入问题，按回车发送..."
+                    class="w-full px-4 py-3 pr-12 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition">
+                <button id="sendBtn"
+                    class="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-primary text-white flex items-center justify-center hover:bg-primary/90 transition">
+                    <i class="fa-solid fa-paper-plane"></i>
+                </button>
+            </div>
+            <p class="text-xs text-gray-400 mt-2 text-center">支持多轮对话 · 基于知识库精准回答</p>
+        </div>
+    </div>
+
+    <script>
+        const chatContainer = document.getElementById('chatContainer');
+        const msgInput = document.getElementById('msgInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const newChatBtn = document.getElementById('newChatBtn');
+
+        // 会话历史
+        let chatHistory = [];
+        const SESSION_ID = 'chat_session_' + Date.now();
+        const STORAGE_KEY = 'rag_chat_history';
+
+        // 初始化：从 localStorage 加载历史
+        function loadChatHistory() {
+            try {
+                const saved = localStorage.getItem(STORAGE_KEY);
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    chatHistory = parsed;
+                    // 重新渲染所有历史消息
+                    chatContainer.innerHTML = '';
+                    chatHistory.forEach(msg => {
+                        renderMessage(msg.role, msg.content);
+                    });
+                    if (chatHistory.length === 0) {
+                        showWelcomeMessage();
+                    }
+                } else {
+                    showWelcomeMessage();
+                }
+            } catch (err) {
+                console.error('加载聊天历史失败:', err);
+                showWelcomeMessage();
+            }
+        }
+
+        // 保存历史到 localStorage
+        function saveChatHistory() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(chatHistory));
+            } catch (err) {
+                console.error('保存聊天历史失败:', err);
+            }
+        }
+
+        // 显示欢迎消息
+        function showWelcomeMessage() {
+            chatContainer.innerHTML = `
+                <div class="flex justify-center pt-4">
+                    <div class="px-4 py-2 bg-gray-100 rounded-full text-sm text-gray-500">
+                        开始与知识库对话吧 🚀
+                    </div>
+                </div>
+            `;
+        }
+
+        // 页面加载时恢复历史
+        loadChatHistory();
+
+        // 发送消息
+        async function sendMessage() {
+            const text = msgInput.value.trim();
+            if (!text) return;
+
+            msgInput.value = '';
+            addMessage('user', text);
+            const loadingId = addLoading();
+
+            try {
+                // 准备请求数据，包含会话ID和对话历史
+                const requestData = {
+                    message: text,
+                    sessionId: SESSION_ID,
+                    history: chatHistory.slice(-10) // 发送最近10条消息作为历史
+                };
+
+                const response = await fetch('http://localhost:3000/api/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(requestData),
+                });
+
+                removeLoading(loadingId);
+
+                // 创建 AI 消息框
+                const aiMsgDiv = addEmptyAIMessage();
+                let aiResponseContent = '';
+
+                // 流式读取
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const chunk = decoder.decode(value, { stream: true });
+                    aiResponseContent += chunk;
+                    aiMsgDiv.innerText = aiResponseContent;
+                    chatContainer.scrollTop = chatContainer.scrollHeight;
+                }
+
+                // 流式接收完成后，将AI响应添加到历史
+                if (aiResponseContent) {
+                    const aiMessage = {
+                        role: 'ai',
+                        content: aiResponseContent,
+                        timestamp: new Date().toISOString(),
+                        id: Date.now().toString() + Math.random().toString(36).substr(2, 9)
+                    };
+                    chatHistory.push(aiMessage);
+                    saveChatHistory();
+                    // 注意：UI已经通过 addEmptyAIMessage() 创建并更新，所以不需要再次渲染
+                }
+            } catch (err) {
+                removeLoading(loadingId);
+                addMessage('ai', '❌ 连接失败：' + err.message);
+            }
+        }
+
+        // 辅助：创建空的 AI 消息框，用于流式填充
+        function addEmptyAIMessage() {
+            const div = document.createElement('div');
+            div.className = 'flex justify-start';
+
+            const avatar = document.createElement('div');
+            avatar.className = 'w-8 h-8 rounded-full bg-gray-200 text-gray-600 flex items-center justify-center mr-2';
+            avatar.innerHTML = '<i class="fa-solid fa-robot"></i>';
+
+            const msgContent = document.createElement('div');
+            msgContent.className = 'max-w-[75%] p-3 rounded-2xl bg-ai text-gray-700 msg-shadow';
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'flex items-end';
+            wrapper.appendChild(avatar);
+            wrapper.appendChild(msgContent);
+            div.appendChild(wrapper);
+
+            chatContainer.appendChild(div);
+            return msgContent;
+        }
+
+        // 渲染消息到界面（不存储）
+        function renderMessage(role, content) {
+            const div = document.createElement('div');
+            div.className = role === 'user' ? 'flex justify-end' : 'flex justify-start';
+
+            const avatar = document.createElement('div');
+            avatar.className = role === 'user'
+                ? 'w-8 h-8 rounded-full bg-primary text-white flex items-center justify-center ml-2'
+                : 'w-8 h-8 rounded-full bg-gray-200 text-gray-600 flex items-center justify-center mr-2';
+            avatar.innerHTML = role === 'user'
+                ? '<i class="fa-solid fa-user"></i>'
+                : '<i class="fa-solid fa-robot"></i>';
+
+            const msgContent = document.createElement('div');
+            msgContent.className = role === 'user'
+                ? 'max-w-[75%] p-3 rounded-2xl bg-primary text-white msg-shadow'
+                : 'max-w-[75%] p-3 rounded-2xl bg-ai text-gray-700 msg-shadow';
+            msgContent.innerText = content;
+
+            const msgWrapper = document.createElement('div');
+            msgWrapper.className = 'flex items-end';
+
+            if (role === 'user') {
+                msgWrapper.appendChild(msgContent);
+                msgWrapper.appendChild(avatar);
+            } else {
+                msgWrapper.appendChild(avatar);
+                msgWrapper.appendChild(msgContent);
+            }
+
+            div.appendChild(msgWrapper);
+            chatContainer.appendChild(div);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+
+        // 添加消息到历史并渲染
+        function addMessage(role, content, skipRender = false) {
+            const message = {
+                role,
+                content,
+                timestamp: new Date().toISOString(),
+                id: Date.now().toString() + Math.random().toString(36).substr(2, 9)
+            };
+
+            chatHistory.push(message);
+            saveChatHistory();
+
+            if (!skipRender) {
+                renderMessage(role, content);
+            }
+        }
+
+        // 加载动画
+        function addLoading() {
+            const loadingId = 'loading-' + Date.now();
+            const div = document.createElement('div');
+            div.className = 'flex justify-start';
+            div.id = loadingId;
+
+            const avatar = document.createElement('div');
+            avatar.className = 'w-8 h-8 rounded-full bg-gray-200 text-gray-600 flex items-center justify-center mr-2';
+            avatar.innerHTML = '<i class="fa-solid fa-robot"></i>';
+
+            const loadingMsg = document.createElement('div');
+            loadingMsg.className = 'max-w-[75%] p-3 rounded-2xl bg-ai text-gray-500 flex items-center gap-2';
+            loadingMsg.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 思考中...';
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'flex items-end';
+            wrapper.appendChild(avatar);
+            wrapper.appendChild(loadingMsg);
+            div.appendChild(wrapper);
+
+            chatContainer.appendChild(div);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+            return loadingId;
+        }
+
+        // 移除加载动画
+        function removeLoading(id) {
+            const loading = document.getElementById(id);
+            if (loading) loading.remove();
+        }
+
+        // 新对话
+        function newChat() {
+            if (confirm('确定要开始新的对话吗？当前对话历史将被清除。')) {
+                chatHistory = [];
+                localStorage.removeItem(STORAGE_KEY);
+                showWelcomeMessage();
+                msgInput.focus();
+            }
+        }
+
+        // 绑定事件
+        sendBtn.addEventListener('click', sendMessage);
+        msgInput.addEventListener('keydown', (e) => e.key === 'Enter' && sendMessage());
+        newChatBtn.addEventListener('click', newChat);
+        msgInput.focus();
+    </script>
+</body>
+
+</html>
